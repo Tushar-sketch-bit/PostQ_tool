@@ -86,6 +86,10 @@ fn encrypt_stream_from_counter<R: Read, W: Write>(
             return Ok(());
         }
 
+        if counter == u32::MAX {
+            return Err(PqcError::Crypto("chunk counter overflow".to_owned()));
+        }
+
         let nonce = build_nonce(nonce_prefix, counter, false);
         let tag = cipher
             .encrypt_inout_detached(&nonce, header_aad, (&mut buf[..CHUNK_SIZE_USIZE]).into())
@@ -93,9 +97,7 @@ fn encrypt_stream_from_counter<R: Read, W: Write>(
         writer.write_all(&buf[..CHUNK_SIZE_USIZE])?;
         writer.write_all(&tag)?;
 
-        counter = counter
-            .checked_add(1)
-            .ok_or_else(|| PqcError::Crypto("chunk counter overflow".to_owned()))?;
+        counter += 1;
 
         buf[0] = buf[CHUNK_SIZE_USIZE];
         let more = read_up_to(reader, &mut buf[1..])?;
@@ -147,6 +149,10 @@ fn decrypt_stream_from_counter<R: Read, W: Write>(
             return Ok(());
         }
 
+        if counter == u32::MAX {
+            return Err(PqcError::AuthenticationFailed);
+        }
+
         let ct_len = CHUNK_SIZE_USIZE;
         let (ct_and_pt, tag_slice) = buf[..MAX_ENCRYPTED_CHUNK_LEN].split_at_mut(ct_len);
         let tag =
@@ -157,9 +163,7 @@ fn decrypt_stream_from_counter<R: Read, W: Write>(
             .map_err(|_| PqcError::AuthenticationFailed)?;
         writer.write_all(ct_and_pt)?;
 
-        counter = counter
-            .checked_add(1)
-            .ok_or(PqcError::AuthenticationFailed)?;
+        counter += 1;
 
         buf[0] = buf[MAX_ENCRYPTED_CHUNK_LEN];
         let more = read_up_to(reader, &mut buf[1..])?;
@@ -536,6 +540,7 @@ mod tests {
         .unwrap_err();
         assert!(matches!(err, PqcError::Crypto(_)));
         assert_eq!(err.exit_code(), 2);
+        assert!(ct_over.is_empty(), "must not emit chunk on overflow");
 
         // Decrypting two chunks starting at u32::MAX fails with AuthenticationFailed
         let mut ct_two = Vec::new();
@@ -559,5 +564,6 @@ mod tests {
         )
         .unwrap_err();
         assert!(matches!(derr, PqcError::AuthenticationFailed));
+        assert!(out.is_empty(), "must not emit plaintext on overflow");
     }
 }
