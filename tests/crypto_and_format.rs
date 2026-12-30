@@ -287,3 +287,30 @@ fn parsers_and_decrypt_never_panic_on_random_and_boundary_inputs() {
         assert!(!out_path.exists());
     }
 }
+
+#[test]
+fn decrypts_legacy_fixture_file() {
+    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let dir = tempdir().unwrap();
+    let out_path = dir.path().join("sample_recovered.bin");
+
+    let expected = fs::read(fixtures.join("sample.bin")).unwrap();
+    let raw_pub: [u8; PUBLIC_KEY_FILE_LEN] = fs::read(fixtures.join("fixture.pub"))
+        .unwrap()
+        .try_into()
+        .unwrap();
+    assert_eq!(
+        format_fingerprint(&raw_pub),
+        "f09710d50834342ee49e14fb9ccbb95fe0ae3308072884420ed7d37528007b74"
+    );
+
+    decrypt(
+        &fixtures.join("sample.bin.pqenc"),
+        &fixtures.join("fixture.key"),
+        Some(&out_path),
+        false,
+        b"test-fixture-password-only",
+    )
+    .unwrap();
+    assert_eq!(fs::read(&out_path).unwrap(), expected);
+}
