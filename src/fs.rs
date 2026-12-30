@@ -387,7 +387,12 @@ pub fn write_keygen_files_atomically(
 
     persist_temp_file(pub_temp, pub_path, false)?;
     if let Err(err) = persist_temp_file(key_temp, key_path, false) {
-        let _ = fs::remove_file(pub_path);
+        if let Err(rm_err) = fs::remove_file(pub_path) {
+            return Err(PqcError::Usage(format!(
+                "{err}; also failed to remove public key file {}: {rm_err}",
+                pub_path.display()
+            )));
+        }
         return Err(err);
     }
 
