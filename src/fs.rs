@@ -280,14 +280,6 @@ pub fn validate_output_target(
         )));
     }
 
-    if let Ok(meta) = fs::symlink_metadata(output)
-        && meta.is_dir()
-    {
-        return Err(PqcError::Usage(format!(
-            "Output path is a directory: {}",
-            output.display()
-        )));
-    }
     if output.is_dir() {
         return Err(PqcError::Usage(format!(
             "Output path is a directory: {}",
