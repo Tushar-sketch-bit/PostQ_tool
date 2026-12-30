@@ -219,14 +219,20 @@ mod tests {
         assert_eq!(err.exit_code(), 1);
 
         // Much larger input is rejected without reallocating past cap.
-        let err = read_line_zeroizing(&mut Cursor::new(vec![b'x'; MAX_PASSWORD_BYTES * 4]))
-            .unwrap_err();
+        let err =
+            read_line_zeroizing(&mut Cursor::new(vec![b'x'; MAX_PASSWORD_BYTES * 4])).unwrap_err();
         assert!(matches!(err, PqcError::Usage(_)));
 
         // Only one trailing CRLF is stripped, preserving a literal trailing CR in password.
         let mut double_cr = Cursor::new(b"pw\r\r\nsecond\n");
-        assert_eq!(read_line_zeroizing(&mut double_cr).unwrap().as_slice(), b"pw\r");
-        assert_eq!(read_line_zeroizing(&mut double_cr).unwrap().as_slice(), b"second");
+        assert_eq!(
+            read_line_zeroizing(&mut double_cr).unwrap().as_slice(),
+            b"pw\r"
+        );
+        assert_eq!(
+            read_line_zeroizing(&mut double_cr).unwrap().as_slice(),
+            b"second"
+        );
 
         // Immediate EOF returns I/O error.
         let err = read_line_zeroizing(&mut Cursor::new(b"")).unwrap_err();
