@@ -1,4 +1,4 @@
-use std::io::{ErrorKind, Read, Write};
+use std::io::{Read, Write};
 
 use aes_gcm::{
     Aes256Gcm, Key, KeyInit,
@@ -7,7 +7,7 @@ use aes_gcm::{
 use zeroize::Zeroizing;
 
 use crate::error::PqcError;
-use crate::format::{CHUNK_SIZE, HEADER_LEN};
+use crate::format::{CHUNK_SIZE, HEADER_LEN, read_up_to};
 
 /// AES-256-GCM authentication tag size in bytes.
 pub const TAG_SIZE: usize = 16;
@@ -24,21 +24,6 @@ fn build_nonce(nonce_prefix: &[u8; 7], counter: u32, is_last: bool) -> Nonce<Aes
     nonce[7..11].copy_from_slice(&counter.to_be_bytes());
     nonce[11] = u8::from(is_last);
     Nonce::<Aes256Gcm>::from(nonce)
-}
-
-/// Reads up to `buf.len()` bytes, retrying on `ErrorKind::Interrupted` and stopping only on EOF
-/// or a non-interrupt I/O error.
-fn read_up_to<R: Read>(reader: &mut R, buf: &mut [u8]) -> Result<usize, PqcError> {
-    let mut total = 0;
-    while total < buf.len() {
-        match reader.read(&mut buf[total..]) {
-            Ok(0) => break,
-            Ok(n) => total += n,
-            Err(err) if err.kind() == ErrorKind::Interrupted => continue,
-            Err(err) => return Err(PqcError::Io(err)),
-        }
-    }
-    Ok(total)
 }
 
 /// Encrypts `reader` into `writer` using constant-memory chunked AES-256-GCM.
@@ -174,7 +159,7 @@ fn decrypt_stream_from_counter<R: Read, W: Write>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::{self, Cursor};
+    use std::io::{self, Cursor, ErrorKind};
 
     fn test_key() -> [u8; 32] {
         let mut key = [0u8; 32];

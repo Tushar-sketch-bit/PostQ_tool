@@ -298,7 +298,7 @@ impl PublicKeyFile {
     /// Reads and validates a public key file from a reader, rejecting truncated or oversized input.
     pub fn from_reader<R: Read>(r: &mut R) -> Result<Self, PqcError> {
         let mut buf = [0u8; PUBLIC_KEY_FILE_LEN + 1];
-        let n = read_bounded(r, &mut buf)?;
+        let n = read_up_to(r, &mut buf)?;
         Self::from_bytes(&buf[..n])
     }
 
@@ -407,7 +407,7 @@ impl PrivateKeyFile {
     /// Reads and validates a private key file from a reader, rejecting truncated or oversized input.
     pub fn from_reader<R: Read>(r: &mut R) -> Result<Self, PqcError> {
         let mut buf = [0u8; PRIVATE_KEY_FILE_LEN + 1];
-        let n = read_bounded(r, &mut buf)?;
+        let n = read_up_to(r, &mut buf)?;
         Self::from_bytes(&buf[..n])
     }
 }
@@ -423,7 +423,9 @@ pub fn format_fingerprint(public_key_bytes: &[u8; PUBLIC_KEY_FILE_LEN]) -> Strin
     hex
 }
 
-fn read_bounded<R: Read>(r: &mut R, buf: &mut [u8]) -> Result<usize, PqcError> {
+/// Reads up to `buf.len()` bytes, retrying on `ErrorKind::Interrupted` and stopping only on EOF
+/// or a non-interrupt I/O error.
+pub(crate) fn read_up_to<R: Read>(r: &mut R, buf: &mut [u8]) -> Result<usize, PqcError> {
     let mut total = 0;
     while total < buf.len() {
         match r.read(&mut buf[total..]) {
