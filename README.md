@@ -72,4 +72,5 @@ pqc decrypt <file.pqenc> --key <name>.key [--out <path>] [--force]
 2. **There is no proof of sender.** Encryption uses only the recipient's public key (`--to`). Anyone who possesses `<name>.pub` can encrypt a file claiming to be from anyone; `pqc` does not provide digital signatures or sender authentication.
 3. **File size is visible.** Encryption operates on 64 KiB chunks without length-hiding padding, so the encrypted file size directly reveals the approximate/exact plaintext size.
 4. **On Windows, mode `0600` does not apply.** On Unix-like systems, private keys (`.key`) and decrypted output files are created with mode `0600`. On Windows, POSIX `0600` permissions do not apply; rely on Windows user account/NTFS ACL isolation.
-5. **Scope**: v1 handles single files as raw bytes only—no GUI, networking, cloud storage, signatures, folder encryption, or compression.
+5. **Hardlink same-file check limit.** The refusal check for `--out` matching the input or key file uses canonical paths (and lowercase path comparison on Windows), so hardlinks pointing to the same file are not detected as the same path. With `--force`, the atomic rename replaces the output directory entry rather than truncating the linked source file.
+6. **Scope**: v1 handles single files as raw bytes only—no GUI, networking, cloud storage, signatures, folder encryption, or compression.
