@@ -1,13 +1,14 @@
+mod common;
+
 use std::fs;
 use std::io::{self, Read, Write};
-use std::path::Path;
-use std::process::{Command, Output, Stdio};
 
 use aes_gcm::{
     Aes256Gcm, Key, KeyInit,
     aead::{AeadInOut, Nonce, Tag},
 };
 use argon2::{Algorithm, Argon2, Params, Version};
+use common::{AUTH_FAILED_MSG, extract_fingerprint, run_pqc_in_dir, stderr_str, stdout_str};
 use hkdf::Hkdf;
 use ml_kem::{
     DecapsulationKey768, KeyExport, MlKem768, Seed,
@@ -17,53 +18,6 @@ use pqc::stream::{decrypt_stream, encrypt_stream};
 use sha2::{Digest, Sha256};
 use tempfile::tempdir;
 use x25519_dalek::{PublicKey, StaticSecret};
-
-const AUTH_FAILED_MSG: &str = "Decryption failed: wrong key, wrong password, or damaged file.";
-
-fn pqc_bin() -> &'static str {
-    env!("CARGO_BIN_EXE_pqc")
-}
-
-fn run_pqc_in_dir(cwd: Option<&Path>, args: &[&str], stdin_data: Option<&[u8]>) -> Output {
-    let mut cmd = Command::new(pqc_bin());
-    if let Some(dir) = cwd {
-        cmd.current_dir(dir);
-    }
-    cmd.args(args).stdout(Stdio::piped()).stderr(Stdio::piped());
-
-    if stdin_data.is_some() {
-        cmd.stdin(Stdio::piped());
-    } else {
-        cmd.stdin(Stdio::null());
-    }
-
-    let mut child = cmd.spawn().expect("failed to spawn pqc binary");
-    if let Some(input) = stdin_data
-        && let Some(mut stdin) = child.stdin.take()
-    {
-        stdin.write_all(input).expect("failed to write piped stdin");
-    }
-    child
-        .wait_with_output()
-        .expect("failed to wait on pqc binary")
-}
-
-fn stdout_str(out: &Output) -> String {
-    String::from_utf8_lossy(&out.stdout).to_string()
-}
-
-fn stderr_str(out: &Output) -> String {
-    String::from_utf8_lossy(&out.stderr).to_string()
-}
-
-fn extract_fingerprint(stdout: &str) -> String {
-    stdout
-        .lines()
-        .find(|l| l.starts_with("SHA-256 fingerprint:"))
-        .and_then(|l| l.split_once(':'))
-        .map(|(_, rhs)| rhs.trim().to_owned())
-        .unwrap_or_else(|| panic!("missing fingerprint in stdout:\n{stdout}"))
-}
 
 #[test]
 fn cli_relative_paths_multidot_and_directory_error_cases() {

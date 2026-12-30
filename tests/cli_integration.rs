@@ -1,65 +1,18 @@
-use std::fs;
-use std::io::Write;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+mod common;
 
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Output;
+
+use common::{AUTH_FAILED_MSG, extract_fingerprint, run_pqc_in_dir, stderr_str, stdout_str};
 use pqc::format::{
     ARGON2_MAX_M_KIB, ARGON2_MAX_P, ARGON2_MAX_T, ARGON2_MIN_M_KIB, CHUNK_SIZE, HEADER_LEN,
 };
 use pqc::stream::MAX_ENCRYPTED_CHUNK_LEN;
 use tempfile::tempdir;
 
-const AUTH_FAILED_MSG: &str = "Decryption failed: wrong key, wrong password, or damaged file.";
-
-fn pqc_bin() -> &'static str {
-    env!("CARGO_BIN_EXE_pqc")
-}
-
 fn run_pqc(args: &[&str], stdin_data: Option<&[u8]>) -> Output {
-    let mut cmd = Command::new(pqc_bin());
-    cmd.args(args).stdout(Stdio::piped()).stderr(Stdio::piped());
-
-    if stdin_data.is_some() {
-        cmd.stdin(Stdio::piped());
-    } else {
-        cmd.stdin(Stdio::null());
-    }
-
-    let mut child = cmd.spawn().expect("failed to spawn pqc binary");
-    if let Some(input) = stdin_data
-        && let Some(mut stdin) = child.stdin.take()
-    {
-        stdin.write_all(input).expect("failed to write piped stdin");
-    }
-    child
-        .wait_with_output()
-        .expect("failed to wait on pqc binary")
-}
-
-fn stdout_str(out: &Output) -> String {
-    String::from_utf8_lossy(&out.stdout).to_string()
-}
-
-fn stderr_str(out: &Output) -> String {
-    String::from_utf8_lossy(&out.stderr).to_string()
-}
-
-fn extract_fingerprint(stdout: &str) -> String {
-    let line = stdout
-        .lines()
-        .find(|l| l.starts_with("SHA-256 fingerprint:"))
-        .unwrap_or_else(|| panic!("missing fingerprint line in stdout:\n{stdout}"));
-    let fp = line
-        .split_once(':')
-        .map(|(_, rhs)| rhs.trim().to_owned())
-        .unwrap();
-    assert_eq!(fp.len(), 64, "fingerprint must be 64 hex chars: {fp}");
-    assert!(
-        fp.chars()
-            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()),
-        "fingerprint must be lowercase hex: {fp}"
-    );
-    fp
+    run_pqc_in_dir(None, args, stdin_data)
 }
 
 fn cli_keygen(dir: &Path, name: &str, password: &str) -> (PathBuf, PathBuf, String) {
