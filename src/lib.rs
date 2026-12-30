@@ -8,14 +8,11 @@ pub mod keys;
 pub mod stream;
 
 use std::fs::File;
-use std::io::{BufReader, BufWriter, Read, Write};
+use std::io::{BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
 
 use crate::error::PqcError;
-use crate::format::{
-    Header, NONCE_PREFIX_LEN, PRIVATE_KEY_FILE_LEN, PUBLIC_KEY_FILE_LEN, PrivateKeyFile,
-    PublicKeyFile,
-};
+use crate::format::{Header, NONCE_PREFIX_LEN, PrivateKeyFile, PublicKeyFile};
 
 /// Result metadata produced by [`keygen`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -92,11 +89,7 @@ pub fn encrypt(
 ) -> Result<EncryptOutput, PqcError> {
     let out_path = check_encrypt_preconditions(input, recipient_pub, output, force)?;
 
-    let pk_file = {
-        let f = File::open(recipient_pub)?;
-        let mut bounded = f.take((PUBLIC_KEY_FILE_LEN + 1) as u64);
-        PublicKeyFile::from_reader(&mut bounded)?
-    };
+    let pk_file = PublicKeyFile::from_reader(&mut File::open(recipient_pub)?)?;
     let fingerprint = pk_file.fingerprint();
 
     let encapsulated = kem::encapsulate(&pk_file)?;
@@ -143,11 +136,7 @@ pub fn decrypt(
 ) -> Result<PathBuf, PqcError> {
     let out_path = check_decrypt_preconditions(input, secret_key, output, force)?;
 
-    let sk_file = {
-        let f = File::open(secret_key)?;
-        let mut bounded = f.take((PRIVATE_KEY_FILE_LEN + 1) as u64);
-        PrivateKeyFile::from_reader(&mut bounded)?
-    };
+    let sk_file = PrivateKeyFile::from_reader(&mut File::open(secret_key)?)?;
     let sk_plain = keys::decrypt_private_key(&sk_file, password)?;
 
     let mut reader = BufReader::new(File::open(input)?);
@@ -178,6 +167,7 @@ pub fn decrypt(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::format::{PRIVATE_KEY_FILE_LEN, PUBLIC_KEY_FILE_LEN};
     use std::fs as stdfs;
     use tempfile::tempdir;
 
