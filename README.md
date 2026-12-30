@@ -4,10 +4,44 @@
 
 > **Status:** `pqc` has **not** undergone an independent security audit. See [Limitations & Security Notes](#limitations--security-notes) before use.
 
-## Build
+## Installation
+
+### Prerequisites
+
+- Rust toolchain (`1.101.0` or newer; see [rust-toolchain.toml](rust-toolchain.toml))
+
+### Install from source (local)
+
+```sh
+git clone https://github.com/<owner>/pqc.git
+cd pqc
+cargo install --path .
+```
+
+### Install directly via Cargo
+
+```sh
+cargo install --git https://github.com/<owner>/pqc.git
+```
+
+### Build without installing
 
 ```sh
 cargo build --release
+# Binary will be at target/release/pqc (or target\release\pqc.exe on Windows)
+```
+
+## Quick Start
+
+```sh
+# 1. Generate a keypair (creates alice.pub and alice.key)
+pqc keygen --out alice
+
+# 2. Encrypt a file using the recipient's public key (creates secret.txt.pqenc)
+pqc encrypt secret.txt --to alice.pub
+
+# 3. Decrypt the file using your private key (restores secret.txt)
+pqc decrypt secret.txt.pqenc --key alice.key
 ```
 
 ## Commands
