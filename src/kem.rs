@@ -1,12 +1,12 @@
 use hkdf::Hkdf;
 use ml_kem::{
-    B32, DecapsulationKey768, EncapsulationKey768, KeyExport, MlKem768, Seed,
+    DecapsulationKey768, EncapsulationKey768, KeyExport, MlKem768, Seed,
     array::Array,
-    kem::{Ciphertext, Decapsulate},
+    kem::{Ciphertext, Decapsulate, Encapsulate},
 };
 use sha2::Sha256;
 use x25519_dalek::{PublicKey, StaticSecret};
-use zeroize::{Zeroize, Zeroizing};
+use zeroize::Zeroizing;
 
 use crate::error::PqcError;
 use crate::format::{Header, MLKEM768_CT_LEN, MLKEM768_EK_LEN, PublicKeyFile, X25519_KEY_LEN};
@@ -33,9 +33,8 @@ pub fn derive_public_key(
     let ec_sk = StaticSecret::from(*x25519_sk);
     let ec_pk = PublicKey::from(&ec_sk).to_bytes();
 
-    let mut seed_arr = Seed::from(*mlkem_seed);
-    let dk = DecapsulationKey768::from_seed(seed_arr);
-    seed_arr.0.zeroize();
+    let seed_arr = Zeroizing::new(Seed::from(*mlkem_seed));
+    let dk = DecapsulationKey768::from_seed(*seed_arr);
 
     let mlkem_ek = dk.encapsulation_key().to_bytes().0;
     Ok((ec_pk, mlkem_ek))
@@ -62,12 +61,8 @@ pub fn encapsulate(recipient: &PublicKeyFile) -> Result<EncapsulatedKey, PqcErro
         ));
     }
 
-    let mut mlkem_rand = Zeroizing::new([0u8; 32]);
-    getrandom::fill(&mut *mlkem_rand)
-        .map_err(|err| PqcError::Crypto(format!("RNG failure: {err}")))?;
-    let mut m_arr = B32::from(*mlkem_rand);
-    let (ct, mut ss_pq) = recipient_mlkem_ek.encapsulate_deterministic(&m_arr);
-    m_arr.0.zeroize();
+    let (ct, ss_pq) = recipient_mlkem_ek.encapsulate();
+    let ss_pq = Zeroizing::new(ss_pq);
 
     let mlkem_ct: [u8; MLKEM768_CT_LEN] = ct.0;
     let file_key = derive_file_key(
@@ -78,7 +73,6 @@ pub fn encapsulate(recipient: &PublicKeyFile) -> Result<EncapsulatedKey, PqcErro
         &mlkem_ct,
         &recipient.mlkem_ek,
     )?;
-    ss_pq.0.zeroize();
 
     Ok(EncapsulatedKey {
         eph_x25519,
@@ -97,9 +91,8 @@ pub fn decapsulate(
     let ec_sk = StaticSecret::from(*x25519_sk);
     let recipient_ec_pk = PublicKey::from(&ec_sk).to_bytes();
 
-    let mut seed_arr = Seed::from(*mlkem_seed);
-    let dk = DecapsulationKey768::from_seed(seed_arr);
-    seed_arr.0.zeroize();
+    let seed_arr = Zeroizing::new(Seed::from(*mlkem_seed));
+    let dk = DecapsulationKey768::from_seed(*seed_arr);
     let recipient_mlkem_ek = dk.encapsulation_key().to_bytes().0;
 
     let eph_pk = PublicKey::from(header.eph_x25519);
@@ -109,7 +102,7 @@ pub fn decapsulate(
     }
 
     let mlkem_ct = Ciphertext::<MlKem768>::from(header.mlkem_ct);
-    let mut ss_pq = dk.decapsulate(&mlkem_ct);
+    let ss_pq = Zeroizing::new(dk.decapsulate(&mlkem_ct));
 
     let file_key = derive_file_key(
         &ss_pq.0,
@@ -119,7 +112,6 @@ pub fn decapsulate(
         &header.mlkem_ct,
         &recipient_mlkem_ek,
     )?;
-    ss_pq.0.zeroize();
 
     Ok(file_key)
 }
