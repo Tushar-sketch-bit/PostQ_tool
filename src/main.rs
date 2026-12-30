@@ -58,31 +58,70 @@ enum Commands {
     },
 }
 
-fn read_line_zeroizing<R: BufRead>(reader: &mut R) -> Result<Zeroizing<String>, PqcError> {
-    let mut line = Zeroizing::new(String::new());
-    let n = reader.read_line(&mut line)?;
-    if n == 0 {
+const MAX_PASSWORD_BYTES: usize = 4096;
+
+fn read_line_zeroizing<R: BufRead>(reader: &mut R) -> Result<Zeroizing<Vec<u8>>, PqcError> {
+    let mut line = Zeroizing::new(Vec::with_capacity(MAX_PASSWORD_BYTES + 2));
+    loop {
+        let avail = match reader.fill_buf() {
+            Ok(buf) => buf,
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+            Err(err) => return Err(PqcError::Io(err)),
+        };
+        if avail.is_empty() {
+            break;
+        }
+        let (chunk, done) = match avail.iter().position(|&b| b == b'\n') {
+            Some(i) => (&avail[..=i], true),
+            None => (avail, false),
+        };
+        if line.len() + chunk.len() > MAX_PASSWORD_BYTES + 2 {
+            // Drain only the consumed bytes up to the cap to avoid unbounded allocation.
+            let n = chunk.len();
+            reader.consume(n);
+            return Err(PqcError::Usage(format!(
+                "Password exceeds maximum length of {MAX_PASSWORD_BYTES} bytes."
+            )));
+        }
+        line.extend_from_slice(chunk);
+        let n = chunk.len();
+        reader.consume(n);
+        if done {
+            break;
+        }
+    }
+    if line.is_empty() {
         return Err(PqcError::Io(io::Error::new(
             io::ErrorKind::UnexpectedEof,
             "unexpected end of input while reading password",
         )));
     }
-    while line.ends_with('\n') || line.ends_with('\r') {
+    if line.last() == Some(&b'\n') {
         line.pop();
+        if line.last() == Some(&b'\r') {
+            line.pop();
+        }
+    }
+    if line.len() > MAX_PASSWORD_BYTES {
+        return Err(PqcError::Usage(format!(
+            "Password exceeds maximum length of {MAX_PASSWORD_BYTES} bytes."
+        )));
     }
     Ok(line)
 }
 
-fn prompt_password_once(prompt: &str) -> Result<Zeroizing<String>, PqcError> {
+fn prompt_password_once(prompt: &str) -> Result<Zeroizing<Vec<u8>>, PqcError> {
     if io::stdin().is_terminal() {
-        Ok(Zeroizing::new(rpassword::prompt_password(prompt)?))
+        Ok(Zeroizing::new(
+            rpassword::prompt_password(prompt)?.into_bytes(),
+        ))
     } else {
         let mut stdin_lock = io::stdin().lock();
         read_line_zeroizing(&mut stdin_lock)
     }
 }
 
-fn prompt_password_twice() -> Result<Zeroizing<String>, PqcError> {
+fn prompt_password_twice() -> Result<Zeroizing<Vec<u8>>, PqcError> {
     let pw1 = prompt_password_once("Enter password for private key: ")?;
     if pw1.is_empty() {
         return Err(PqcError::Usage("Password must not be empty.".to_owned()));
@@ -99,7 +138,7 @@ fn run(cli: Cli) -> Result<(), PqcError> {
         Commands::Keygen { out } => {
             pqc::check_keygen_preconditions(&out)?;
             let password = prompt_password_twice()?;
-            let res = pqc::keygen(&out, password.as_bytes())?;
+            let res = pqc::keygen(&out, &password)?;
             println!("Public key:  {}", res.pub_path.display());
             println!("Private key: {}", res.key_path.display());
             println!("SHA-256 fingerprint: {}", res.fingerprint);
@@ -122,7 +161,7 @@ fn run(cli: Cli) -> Result<(), PqcError> {
         } => {
             pqc::check_decrypt_preconditions(&file, &key, out.as_deref(), force)?;
             let password = prompt_password_once("Enter password for private key: ")?;
-            let out_path = pqc::decrypt(&file, &key, out.as_deref(), force, password.as_bytes())?;
+            let out_path = pqc::decrypt(&file, &key, out.as_deref(), force, &password)?;
             println!("Decrypted: {}", out_path.display());
         }
     }
@@ -151,5 +190,46 @@ fn main() -> ExitCode {
             eprintln!("{err}");
             ExitCode::from(err.exit_code() as u8)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+
+    #[test]
+    fn read_line_zeroizing_enforces_limit_and_single_terminator() {
+        // Exact max length with LF and CRLF succeeds.
+        let mut exact_lf = vec![b'a'; MAX_PASSWORD_BYTES];
+        exact_lf.push(b'\n');
+        let got = read_line_zeroizing(&mut Cursor::new(exact_lf)).unwrap();
+        assert_eq!(got.len(), MAX_PASSWORD_BYTES);
+
+        let mut exact_crlf = vec![b'b'; MAX_PASSWORD_BYTES];
+        exact_crlf.extend_from_slice(b"\r\n");
+        let got = read_line_zeroizing(&mut Cursor::new(exact_crlf)).unwrap();
+        assert_eq!(got.len(), MAX_PASSWORD_BYTES);
+
+        // One byte over max is rejected with Usage (exit 1).
+        let mut over = vec![b'c'; MAX_PASSWORD_BYTES + 1];
+        over.push(b'\n');
+        let err = read_line_zeroizing(&mut Cursor::new(over)).unwrap_err();
+        assert!(matches!(err, PqcError::Usage(_)));
+        assert_eq!(err.exit_code(), 1);
+
+        // Much larger input is rejected without reallocating past cap.
+        let err = read_line_zeroizing(&mut Cursor::new(vec![b'x'; MAX_PASSWORD_BYTES * 4]))
+            .unwrap_err();
+        assert!(matches!(err, PqcError::Usage(_)));
+
+        // Only one trailing CRLF is stripped, preserving a literal trailing CR in password.
+        let mut double_cr = Cursor::new(b"pw\r\r\nsecond\n");
+        assert_eq!(read_line_zeroizing(&mut double_cr).unwrap().as_slice(), b"pw\r");
+        assert_eq!(read_line_zeroizing(&mut double_cr).unwrap().as_slice(), b"second");
+
+        // Immediate EOF returns I/O error.
+        let err = read_line_zeroizing(&mut Cursor::new(b"")).unwrap_err();
+        assert!(matches!(err, PqcError::Io(_)));
     }
 }

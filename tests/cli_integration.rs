@@ -151,6 +151,20 @@ fn cli_keygen_password_validation_overwrite_and_rollback() {
     assert!(!dir.path().join("empty_pw.pub").exists());
     assert!(!dir.path().join("empty_pw.key").exists());
 
+    // Oversized piped password (> 4096 bytes) rejected (exit 1), no files created
+    let prefix_long = dir.path().join("long_pw");
+    let mut long_pw = vec![b'a'; 4097];
+    long_pw.push(b'\n');
+    long_pw.extend_from_slice(&vec![b'a'; 4097]);
+    long_pw.push(b'\n');
+    let out = run_pqc(
+        &["keygen", "--out", prefix_long.to_str().unwrap()],
+        Some(&long_pw),
+    );
+    assert_eq!(out.status.code(), Some(1));
+    assert!(!dir.path().join("long_pw.pub").exists());
+    assert!(!dir.path().join("long_pw.key").exists());
+
     // Mismatched confirmation rejected (exit 1), no files created
     let prefix_mismatch = dir.path().join("mismatch_pw");
     let out = run_pqc(
