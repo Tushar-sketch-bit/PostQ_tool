@@ -5,8 +5,8 @@ edition = "2024"
 rust-version = "1.101.0"
 
 [dependencies]
-aes-gcm = { version = "0.11.1", features = ["zeroize"] }
-argon2 = { version = "0.6.0", features = ["zeroize"] }
+aes-gcm = { version = "0.11.1", default-features = false, features = ["aes", "zeroize"] }
+argon2 = { version = "0.6.0", default-features = false, features = ["alloc", "zeroize"] }
 clap = { version = "4.6.10", features = ["derive"] }
 getrandom = "0.4.4"
 hkdf = "0.13.0"
