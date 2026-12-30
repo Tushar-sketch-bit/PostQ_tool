@@ -1,110 +1,200 @@
 # pqc
 
-`pqc` is a post-quantum hybrid file encryption CLI tool written in Rust. It encrypts and decrypts individual files of any type as raw bytes using a hybrid X25519 + ML-KEM-768 key encapsulation mechanism combined with HKDF-SHA256 and chunked AES-256-GCM.
+Built by Tushar Malik
 
-> **Status:** `pqc` has **not** undergone an independent security audit. See [Limitations & Security Notes](#limitations--security-notes) before use.
+`pqc` is a command-line tool written in Rust that encrypts and decrypts individual files of any type as raw bytes using hybrid post-quantum cryptography (`X25519 + ML-KEM-768 + HKDF-SHA256 + AES-256-GCM`).
 
-## Installation
+## Features
+
+- Encrypts and decrypts any single file as raw bytes (documents, binaries, archives, images, empty files).
+- Hybrid key encapsulation combining classical X25519 with post-quantum ML-KEM-768.
+- Password-protected private keys using Argon2id and AES-256-GCM.
+- Constant-memory streaming in 64 KiB (`65536`-byte) chunks.
+- Atomic file replacement via temporary files and verify-before-write decryption (failures leave no partial plaintext).
+- SHA-256 public key fingerprint output on `keygen` and `encrypt` for out-of-band verification.
+
+## Warning
+
+> **Experimental software — not independently audited.**
+>
+> Neither `pqc` nor its `ml-kem` dependency (`0.3.8`) has undergone an independent security audit. **Do not use `pqc` as the only protection for important or irreplaceable data.** Keep backups of original files and verify decryption before deleting originals.
+
+## Quick Demo
+
+The commands below were run on Windows PowerShell with test data (`"test message"`) and a test passphrase (`demo-test-pw` typed interactively when prompted).
+
+```powershell
+# 1. Generate a test keypair (creates demo.pub and demo.key; prompts for password twice)
+pqc keygen --out demo
+# Public key:  demo.pub
+# Private key: demo.key
+# SHA-256 fingerprint: <64-hex-char SHA-256 of demo.pub>
+
+# 2. Create a sample file and encrypt it for demo.pub (creates example.txt.pqenc)
+Set-Content -NoNewline -Path example.txt -Value 'test message'
+pqc encrypt example.txt --to demo.pub
+# Encrypted: example.txt.pqenc
+# SHA-256 fingerprint: <same 64-hex-char SHA-256 of demo.pub>
+
+# 3. Decrypt to a separate file (prompts for password once)
+pqc decrypt example.txt.pqenc --key demo.key --out example.decrypted.txt
+# Decrypted: example.decrypted.txt
+
+# 4. Verify both files are byte-for-byte identical
+Get-FileHash example.txt, example.decrypted.txt -Algorithm SHA256
+```
+
+## Install and Build from Source
 
 ### Prerequisites
 
-- Rust toolchain (`1.101.0` or newer; see [rust-toolchain.toml](rust-toolchain.toml))
+- Rust toolchain pinned in [rust-toolchain.toml](rust-toolchain.toml) (`1.101.0`, `rust-version = "1.101.0"`).
 
-### Install from source (local)
+### Tested Platform
 
-```sh
-git clone https://github.com/<owner>/pqc.git
-cd pqc
-cargo install --path .
-```
+- **Windows (`x86_64-pc-windows-msvc`)**: built and tested.
+- **Linux and macOS**: **untested** at runtime (Unix `0600` permission logic exists in [src/fs.rs](src/fs.rs) and has unit tests, but has not been executed on Linux or macOS).
 
-### Install directly via Cargo
+### Build or Install Locally
 
-```sh
-cargo install --git https://github.com/<owner>/pqc.git
-```
+From the repository root:
 
-### Build without installing
-
-```sh
+```powershell
+# Build the release binary at target\release\pqc.exe
 cargo build --release
-# Binary will be at target/release/pqc (or target\release\pqc.exe on Windows)
+
+# Or install pqc onto Cargo's PATH (~/.cargo/bin) using the committed Cargo.lock
+cargo install --path . --locked
 ```
 
-## Quick Start
+Verify the binary runs:
 
-```sh
-# 1. Generate a keypair (creates alice.pub and alice.key)
-pqc keygen --out alice
-
-# 2. Encrypt a file using the recipient's public key (creates secret.txt.pqenc)
-pqc encrypt secret.txt --to alice.pub
-
-# 3. Decrypt the file using your private key (restores secret.txt)
-pqc decrypt secret.txt.pqenc --key alice.key
+```powershell
+pqc --version
 ```
 
-## Commands
+## Commands, Options, and Exit Codes
 
-### 1. Generate a Keypair
+Only `main.rs` interacts with the terminal. Passwords are always read via hidden terminal prompt (or newline-delimited `stdin` when piped, up to `4096` bytes) and are never accepted as CLI flags or environment variables.
 
-```sh
-pqc keygen --out <name>
-```
+### `pqc keygen --out <name>`
 
-- Creates `<name>.pub` (public key) and `<name>.key` (password-protected private key).
-- Prompts for the password twice (via hidden terminal input, or newline-delimited stdin when piped) and rejects empty or mismatched passwords.
-- Refuses to overwrite an existing `<name>.pub` or `<name>.key` file (there is no `--force` flag on `keygen`). If either file exists or cannot be written, no new key files are left behind.
-- Prints the SHA-256 fingerprint of the public key file (`<name>.pub`).
+Generates `<name>.pub` and `<name>.key`, prompts for the password twice, rejects empty or mismatched passwords, refuses to overwrite if either file already exists (there is no `--force` flag), leaves no new key files on error, and prints the SHA-256 fingerprint of `<name>.pub`.
 
-### 2. Encrypt a File
+| Option | Required | Description |
+|---|---|---|
+| `--out <name>` | Yes | Output key prefix (creates `<name>.pub` and `<name>.key`) |
+| `-h`, `--help` | No | Print help |
 
-```sh
-pqc encrypt <file> --to <name>.pub [--out <path>] [--force]
-```
+### `pqc encrypt <FILE> --to <pub_key> [--out <path>] [--force]`
 
-- Encrypts `<file>` as raw bytes for the holder of `<name>.pub`.
-- If `--out` is omitted, writes `<file>.pqenc`.
-- Refuses to overwrite an existing output file unless `--force` is specified.
-- Refuses to write to the same file as `<file>` or `<name>.pub`, even with `--force`.
-- Prints the SHA-256 fingerprint of `<name>.pub` so you can verify it against the recipient's `keygen` fingerprint before trusting the encrypted output.
+Encrypts `<FILE>` as raw bytes for `<pub_key>` and prints the SHA-256 fingerprint of `<pub_key>`. Defaults output to `<FILE>.pqenc`. Refuses existing outputs unless `--force` is set, and refuses an output that resolves to `<FILE>` or `<pub_key>` even with `--force`.
 
-### 3. Decrypt a File
+| Argument / Option | Required | Description |
+|---|---|---|
+| `<FILE>` | Yes | Input file to encrypt |
+| `--to <pub_key>` | Yes | Recipient public key file (`.pub`) |
+| `--out <path>` | No | Output path (defaults to `<FILE>.pqenc`) |
+| `--force` | No | Overwrite an existing output file |
+| `-h`, `--help` | No | Print help |
 
-```sh
-pqc decrypt <file.pqenc> --key <name>.key [--out <path>] [--force]
-```
+### `pqc decrypt <FILE> --key <priv_key> [--out <path>] [--force]`
 
-- Prompts for the private key password once.
-- If `--out` is omitted, removes the trailing `.pqenc` extension from `<file.pqenc>`. If the input file does not end with `.pqenc`, `--out <path>` is required.
-- Refuses to overwrite an existing output file unless `--force` is specified.
-- Refuses to write to the same file as `<file.pqenc>` or `<name>.key`, even with `--force`.
-- Verifies every chunk before writing plaintext and only moves the output file into place after the final chunk authenticates. Any failure leaves no partial plaintext output file.
+Decrypts `<FILE>` using `<priv_key>` and a single password prompt. If `--out` is omitted, removes the trailing `.pqenc` suffix; if `<FILE>` does not end in `.pqenc`, `--out` is required. Refuses existing outputs unless `--force` is set, and refuses an output that resolves to `<FILE>` or `<priv_key>` even with `--force`.
 
-## Passwords
+| Argument / Option | Required | Description |
+|---|---|---|
+| `<FILE>` | Yes | Encrypted input file |
+| `--key <priv_key>` | Yes | Private key file (`.key`) |
+| `--out <path>` | Conditional | Output path (required if input lacks `.pqenc`) |
+| `--force` | No | Overwrite an existing output file |
+| `-h`, `--help` | No | Print help |
 
-- Passwords are always read interactively from the terminal (or piped `stdin` when non-interactive).
-- Passwords are never accepted via command-line arguments or environment variables.
+### Exit Codes
 
-## Exit Codes
-
-| Exit Code | Meaning |
+| Code | Meaning |
 |---|---|
 | `0` | Success (or `--help` / `--version`) |
-| `1` | Input/output, file-collision, password-policy, or CLI usage error |
-| `2` | Cryptographic or binary format failure (wrong key, wrong password, tampered/corrupt file, unsupported version, invalid Argon2 parameters) |
+| `1` | Input/output error, invalid CLI usage, file collision, or password policy error |
+| `2` | Cryptographic or binary format failure (wrong key, wrong password, tampered/truncated file, unsupported version, invalid Argon2 parameters) |
 
-## Cryptographic Overview
+## How to Share Files
 
-- **Hybrid KEM**: Ephemeral X25519 (rejecting non-contributory shared secrets) + ML-KEM-768, bound via HKDF-SHA256 (`pqc-v1` context binding ephemeral/recipient X25519 public keys, ML-KEM ciphertext, and ML-KEM encapsulation key).
-- **File Streaming**: Fixed 64 KiB (`65536`-byte) chunks encrypted with AES-256-GCM, per-file 7-byte random nonce prefix + 32-bit big-endian chunk counter + 1-byte final-chunk flag, and the full 1137-byte header as AAD.
-- **Private Key Protection**: Argon2id (`v0x13`, `m=65536` KiB, `t=3`, `p=4`) + AES-256-GCM over `x25519_sk || mlkem_seed`. Unsafe Argon2 parameters outside `m` `19456..=1048576` KiB, `t` `1..=10`, `p` `1..=16` are rejected before running Argon2.
+1. **Share only your `.pub` file:** Give your recipient key file (for example, `alice.pub`) to anyone who wants to send you encrypted files. Public keys do not unlock anything.
+2. **Verify the fingerprint over a second channel:** When you run `keygen`, `pqc` prints a 64-character SHA-256 fingerprint of your `.pub` file. When a sender runs `encrypt`, `pqc` prints the same fingerprint. Compare both fingerprints over a separate trusted channel (phone call, in person, or a verified messaging app) before relying on the encrypted file.
+3. **Keep `.key` and your password private:** Never share your `.key` file or password. Anyone with both can decrypt files sent to that keypair, and losing either makes encrypted files permanently unrecoverable.
 
-## Limitations & Security Notes
+## How does it encrypt?
 
-1. **`ml-kem` has had no independent security audit.** Neither the underlying `ml-kem` crate nor `pqc` itself has been independently audited.
-2. **There is no proof of sender.** Encryption uses only the recipient's public key (`--to`). Anyone who possesses `<name>.pub` can encrypt a file claiming to be from anyone; `pqc` does not provide digital signatures or sender authentication.
-3. **File size is visible.** Encryption operates on 64 KiB chunks without length-hiding padding, so the encrypted file size directly reveals the approximate/exact plaintext size.
-4. **On Windows, mode `0600` does not apply.** On Unix-like systems, private keys (`.key`) and decrypted output files are created with mode `0600`. On Windows, POSIX `0600` permissions do not apply; rely on Windows user account/NTFS ACL isolation.
-5. **Hardlink same-file check limit.** The refusal check for `--out` matching the input or key file uses canonical paths (and lowercase path comparison on Windows), so hardlinks pointing to the same file are not detected as the same path. With `--force`, the atomic rename replaces the output directory entry rather than truncating the linked source file.
-6. **Scope**: v1 handles single files as raw bytes only—no GUI, networking, cloud storage, signatures, folder encryption, or compression.
+Think of `pqc` like a one-time-use lockbox built just for a single file: your `.pub` file acts like an open padlock that anyone can snap shut, while your `.key` file (plus your password) is the only key that can open it. Because `pqc` uses two independent locks together—one classical and one post-quantum—an attacker would have to break the combined result, and every encrypted file gets its own fresh encryption key so encrypting two files never reuses the same key or nonce.
+
+### Technical Details
+
+1. **The recipient has a public key and a password-protected private key.** `keygen` generates a random 32-byte X25519 secret and a 64-byte ML-KEM-768 seed. It writes the public half (`PQPK`, `1221` bytes) to `.pub` and seals the secret half (`96` bytes) into `.key` (`PQSK`, `157` bytes) using Argon2id (`v0x13`, `m=65536` KiB, `t=3`, `p=4`) and AES-256-GCM with the 45-byte `.key` prefix as AAD.
+2. **For each file, `encrypt` creates two shared secrets.** It generates an ephemeral X25519 keypair to derive `ss_ec` (rejecting non-contributory results via `was_contributory()`) and runs ML-KEM-768 encapsulation against the recipient key to produce ciphertext `mlkem_ct` and shared secret `ss_pq`.
+3. **HKDF-SHA256 combines both secrets into one 32-byte file key.** It computes `HKDF-SHA256(salt = empty, ikm = ss_pq || ss_ec, info = "pqc-v1" || eph_x25519 || recipient_x25519_pk || mlkem_ct || recipient_mlkem_ek)`.
+4. **AES-256-GCM encrypts the file in 64 KiB (`65536`-byte) chunks and detects tampering.** Each chunk uses a 12-byte nonce (`nonce_prefix(7) || counter(u32 BE) || last_flag(1)`) and the full `1137`-byte `PQE1` header as AAD. Empty files produce one empty final chunk; files whose size is a multiple of `65536` use a 1-byte read-ahead so the last full chunk carries `last_flag = 1`.
+5. **The `.pqenc` file stores only the public encapsulation data.** Its `1137`-byte header holds `eph_x25519`, `mlkem_ct`, and `nonce_prefix`—never the file key and never the private key.
+6. **To decrypt, the private key re-derives the file key and verifies every chunk before saving.** `decrypt` validates Argon2 bounds (`m` `19456..=1048576` KiB, `t` `1..=10`, `p` `1..=16`) before running Argon2id, recovers the secret keys, re-derives `file_key`, verifies every chunk tag into a temporary file in the output directory, syncs, and atomically renames (`persist_noclobber` unless `--force`). Any authentication failure deletes the temp file and prints `Decryption failed: wrong key, wrong password, or damaged file.`
+
+```mermaid
+flowchart TD
+    PK["Recipient .pub (x25519_pk, mlkem_ek)"] --> KEM["Hybrid Encapsulation (ephemeral X25519 + ML-KEM-768)"]
+    KEM --> Secrets["Shared Secrets (ss_pq || ss_ec) + eph_x25519 + mlkem_ct"]
+    Secrets --> HKDF["HKDF-SHA256 (empty salt, info = pqc-v1 || keys || mlkem_ct)"]
+    HKDF --> FKey["32-byte File Key"]
+    FKey --> ChunkEnc["AES-256-GCM Stream (64 KiB chunks, AAD = 1137B PQE1 header)"]
+    Plain["Input File (raw bytes)"] --> ChunkEnc
+    ChunkEnc --> OutFile[".pqenc File (1137B Header + Encrypted Chunks)"]
+
+    OutFile --> HdrRead["Parse 1137B Header + Encrypted Chunks"]
+    SK["Private .key + Password"] --> Argon["Argon2id (bounds checked) + AES-256-GCM Unseal"]
+    Argon --> PrivMat["x25519_sk || mlkem_seed"]
+    PrivMat --> Decap["X25519 + ML-KEM-768 Decapsulate -> HKDF-SHA256"]
+    HdrRead --> Decap
+    Decap --> FKey2["Re-derived 32-byte File Key"]
+    FKey2 --> ChunkDec["AES-256-GCM Verify Each Chunk (temp file)"]
+    HdrRead --> ChunkDec
+    ChunkDec -->|"All chunks valid"| Atomic["Sync + Atomic Rename (persist_noclobber unless --force)"]
+    ChunkDec -->|"Any tag/format error"| Clean["Delete Temp File (exit 2)"]
+```
+
+## Security Limits
+
+- **No independent audit:** Neither `pqc` nor `ml-kem` (`0.3.8`) has been independently audited.
+- **No proof of sender:** Encryption uses only the recipient's `.pub` key. Anyone with `.pub` can create an encrypted file; `pqc` provides no digital signatures or sender authentication.
+- **File size (and default name) are visible:** `pqc` uses fixed 64 KiB chunks without length-hiding padding, so the `.pqenc` size reveals the approximate/exact plaintext size, and the default `.pqenc` filename keeps the original filename.
+- **Windows does not enforce mode `0600`:** On Unix, `.key` files and decrypted outputs are set to mode `0600`. On Windows, POSIX `0600` permissions do not apply; rely on Windows user accounts and NTFS ACLs.
+- **Hardlink same-file check limit:** The check preventing `--out` from matching the input or key file uses canonical paths (and lowercase path comparison on Windows), so hardlinks pointing to the same file are not detected. With `--force`, atomic rename replaces the output directory entry rather than truncating the linked source file.
+- **Single-file raw bytes only (v1 scope):** No folders, compression, GUI, network features, or signatures.
+
+## Troubleshooting, Tests, Contributing, Security Reports, and License
+
+### Troubleshooting
+
+- **`Input file does not end with .pqenc; please specify --out.` (exit `1`):** Pass `--out <destination>` when decrypting a renamed file without a `.pqenc` suffix.
+- **`Output file already exists (use --force to overwrite)` (exit `1`):** Choose a new `--out` path or pass `--force` (`keygen` intentionally has no `--force` and never overwrites existing keys).
+- **`Decryption failed: wrong key, wrong password, or damaged file.` (exit `2`):** Either the `.key` file does not match the `.pub` used during encryption, the password is wrong, or the `.pqenc` / `.key` file was modified or truncated. No partial output file is kept.
+- **Piped password rejected (exit `1`):** Non-interactive passwords read from `stdin` are capped at `4096` bytes and cannot be empty on `keygen`.
+
+### Running Tests
+
+```powershell
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+```
+
+### Contributing
+
+1. Read [architecture.md](architecture.md) and [AGENTS.md](AGENTS.md) (`architecture.md` has priority—do not weaken security checks, formats, or tests).
+2. Run `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and `cargo test` before opening a pull request.
+3. Do not commit real private keys or `target/` artifacts.
+
+### Security Reports
+
+Do not file public GitHub issues with exploits or sensitive details for active vulnerabilities. Report security issues privately to the repository owner before public disclosure.
+
+### License
+
+Licensed under the [Apache License, Version 2.0](LICENSE).
