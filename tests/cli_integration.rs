@@ -4,7 +4,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Output;
 
-use common::{AUTH_FAILED_MSG, extract_fingerprint, run_pqc_in_dir, stderr_str, stdout_str};
+use common::{
+    AUTH_FAILED_MSG, extract_fingerprint, run_pqc_in_dir, run_pqc_with_home, stderr_str, stdout_str,
+};
 use pqc::format::{
     ARGON2_MAX_M_KIB, ARGON2_MAX_P, ARGON2_MAX_T, ARGON2_MIN_M_KIB, CHUNK_SIZE, HEADER_LEN,
 };
@@ -70,6 +72,7 @@ fn cli_help_version_and_clap_usage_exit_codes() {
     // clap usage errors must exit 1 (NOT clap's default 2)
     let clap_error_cases: Vec<Vec<&str>> = vec![
         vec![],
+        vec!["--getkeys", "keygen", "--out", "x"],
         vec!["--unknown-flag"],
         vec!["unknown-subcommand"],
         vec!["keygen"],
@@ -88,6 +91,74 @@ fn cli_help_version_and_clap_usage_exit_codes() {
             stderr_str(&out)
         );
     }
+}
+
+#[test]
+fn cli_key_index_getkeys_dir_flag_and_global_duplicate_rejection() {
+    let home = tempdir().unwrap();
+    let dir_a = tempdir().unwrap();
+    let dir_b = tempdir().unwrap();
+
+    // Empty index prints {}
+    let list_empty = run_pqc_with_home(Some(dir_a.path()), home.path(), &["--getkeys"], None);
+    assert_eq!(list_empty.status.code(), Some(0));
+    assert_eq!(stdout_str(&list_empty).trim(), "{}");
+
+    // Create mykey in dir_a using default cwd behavior
+    let out_a = run_pqc_with_home(
+        Some(dir_a.path()),
+        home.path(),
+        &["keygen", "--out", "mykey"],
+        Some(b"pw\npw\n"),
+    );
+    assert_eq!(
+        out_a.status.code(),
+        Some(0),
+        "stderr={}",
+        stderr_str(&out_a)
+    );
+    assert!(dir_a.path().join("mykey.pub").is_file());
+    assert!(dir_a.path().join("mykey.key").is_file());
+
+    // Switching to dir_b and reusing "mykey" must fail (exit 1) and create no files
+    let dup = run_pqc_with_home(
+        Some(dir_b.path()),
+        home.path(),
+        &["keygen", "--out", "mykey"],
+        Some(b"pw\npw\n"),
+    );
+    assert_eq!(dup.status.code(), Some(1));
+    assert!(!dir_b.path().join("mykey.pub").exists());
+    assert!(!dir_b.path().join("mykey.key").exists());
+
+    // Create a second key in dir_b using --dir
+    let out_b = run_pqc_with_home(
+        Some(dir_a.path()),
+        home.path(),
+        &[
+            "keygen",
+            "--out",
+            "work",
+            "--dir",
+            dir_b.path().to_str().unwrap(),
+        ],
+        Some(b"pw\npw\n"),
+    );
+    assert_eq!(
+        out_b.status.code(),
+        Some(0),
+        "stderr={}",
+        stderr_str(&out_b)
+    );
+    assert!(dir_b.path().join("work.pub").is_file());
+    assert!(dir_b.path().join("work.key").is_file());
+
+    // --getkeys prints both entries as valid JSON dictionary
+    let list = run_pqc_with_home(Some(dir_a.path()), home.path(), &["--getkeys"], None);
+    assert_eq!(list.status.code(), Some(0));
+    let json = stdout_str(&list);
+    assert!(json.contains("\"mykey\":"));
+    assert!(json.contains("\"work\":"));
 }
 
 #[test]

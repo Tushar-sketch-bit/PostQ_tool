@@ -7,7 +7,8 @@ Build a command-line tool that encrypts and decrypts one file of any type, with 
 
 ## 2. Commands
 ```
-pqc keygen  --out <name>                 -> <name>.pub, <name>.key
+pqc keygen  --out <name> [--dir <folder>] -> <folder>/<name>.pub, <folder>/<name>.key
+pqc --getkeys                             -> prints ~/.pqc/keys.json ({ "key_name": "directory" })
 pqc encrypt <file> --to <name>.pub       [--out <path>] [--force]
 pqc decrypt <file.pqenc> --key <name>.key [--out <path>] [--force]
 ```
@@ -21,7 +22,8 @@ Exit codes: `0` success, `1` input/output or usage error, `2` cryptographic or f
 ```
 src/
   main.rs    CLI parse (clap), password prompt, exit codes
-  lib.rs     encrypt, decrypt, keygen
+  lib.rs     encrypt, decrypt, keygen, keygen_indexed
+  index.rs   global key index (~/.pqc/keys.json) parse/serialize/lookup/remove
   kem.rs     X25519 + ML-KEM-768, HKDF
   stream.rs  chunk encryption and decryption
   format.rs  header and key file parse/serialize

@@ -16,17 +16,24 @@ use pqc::error::PqcError;
     about = "Post-quantum hybrid file encryption tool (X25519 + ML-KEM-768 + AES-256-GCM)"
 )]
 struct Cli {
+    /// Print the global key index dictionary (`~/.pqc/keys.json`) as JSON
+    #[arg(long)]
+    getkeys: bool,
+
     #[command(subcommand)]
-    command: Commands,
+    command: Option<Commands>,
 }
 
 #[derive(Subcommand)]
 enum Commands {
     /// Generate a new public/private keypair (<name>.pub and <name>.key)
     Keygen {
-        /// Output key prefix (creates <name>.pub and <name>.key)
+        /// Output key name (or path prefix when --dir is omitted)
         #[arg(long, value_name = "name")]
         out: PathBuf,
+        /// Existing directory where <name>.pub and <name>.key should be stored
+        #[arg(long, value_name = "folder")]
+        dir: Option<PathBuf>,
     },
     /// Encrypt a file using a recipient public key
     Encrypt {
@@ -133,12 +140,14 @@ fn prompt_password_twice() -> Result<Zeroizing<Vec<u8>>, PqcError> {
     Ok(pw1)
 }
 
-fn run(cli: Cli) -> Result<(), PqcError> {
-    match cli.command {
-        Commands::Keygen { out } => {
-            pqc::check_keygen_preconditions(&out)?;
+fn run(command: Commands) -> Result<(), PqcError> {
+    match command {
+        Commands::Keygen { out, dir } => {
+            let out_prefix = pqc::index::resolve_cli_keygen_prefix(&out, dir.as_deref())?;
+            let index_path = pqc::index::default_index_path()?;
+            pqc::check_keygen_indexed_preconditions(&out_prefix, &index_path)?;
             let password = prompt_password_twice()?;
-            let res = pqc::keygen(&out, &password)?;
+            let res = pqc::keygen_indexed(&out_prefix, &password, &index_path)?;
             println!("Public key:  {}", res.pub_path.display());
             println!("Private key: {}", res.key_path.display());
             println!("SHA-256 fingerprint: {}", res.fingerprint);
@@ -184,7 +193,30 @@ fn main() -> ExitCode {
         }
     };
 
-    match run(cli) {
+    if cli.getkeys {
+        if cli.command.is_some() {
+            eprintln!("--getkeys cannot be combined with a subcommand.");
+            return ExitCode::from(1);
+        }
+        return match pqc::index::default_index_path().and_then(|path| pqc::index::load_index(&path))
+        {
+            Ok(map) => {
+                println!("{}", pqc::index::format_index_json(&map));
+                ExitCode::SUCCESS
+            }
+            Err(err) => {
+                eprintln!("{err}");
+                ExitCode::from(err.exit_code() as u8)
+            }
+        };
+    }
+
+    let Some(command) = cli.command else {
+        eprintln!("Missing command. Run `pqc --help` for usage.");
+        return ExitCode::from(1);
+    };
+
+    match run(command) {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             eprintln!("{err}");

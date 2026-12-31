@@ -3,6 +3,7 @@
 pub mod error;
 pub mod format;
 pub mod fs;
+pub mod index;
 pub mod kem;
 pub mod keys;
 pub mod stream;
@@ -61,6 +62,35 @@ pub fn check_decrypt_preconditions(
     let out_path = fs::resolve_decrypt_output(input, output)?;
     fs::validate_output_target(&out_path, force, &[input, secret_key])?;
     Ok(out_path)
+}
+
+/// Validates keygen output paths and ensures the key name is not already registered in `index_path`.
+pub fn check_keygen_indexed_preconditions(
+    out_prefix: &Path,
+    index_path: &Path,
+) -> Result<(PathBuf, PathBuf), PqcError> {
+    let key_name = index::key_name_from_prefix(out_prefix)?;
+    index::ensure_key_name_available(index_path, &key_name)?;
+    check_keygen_preconditions(out_prefix)
+}
+
+/// Generates a hybrid keypair and registers `{ key_name: directory }` in `index_path`.
+pub fn keygen_indexed(
+    out_prefix: &Path,
+    password: &[u8],
+    index_path: &Path,
+) -> Result<KeygenOutput, PqcError> {
+    let key_name = index::key_name_from_prefix(out_prefix)?;
+    let key_dir = index::key_dir_display(out_prefix)?;
+    check_keygen_indexed_preconditions(out_prefix, index_path)?;
+
+    let out = keygen(out_prefix, password)?;
+    if let Err(err) = index::register_key(index_path, &key_name, &key_dir) {
+        let _ = std::fs::remove_file(&out.pub_path);
+        let _ = std::fs::remove_file(&out.key_path);
+        return Err(err);
+    }
+    Ok(out)
 }
 
 /// Generates a hybrid keypair and writes `<out_prefix>.pub` and `<out_prefix>.key` atomically

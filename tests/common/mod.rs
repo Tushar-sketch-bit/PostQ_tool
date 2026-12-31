@@ -5,7 +5,19 @@ use std::process::{Command, Output, Stdio};
 pub const AUTH_FAILED_MSG: &str = "Decryption failed: wrong key, wrong password, or damaged file.";
 
 pub fn run_pqc_in_dir(cwd: Option<&Path>, args: &[&str], stdin_data: Option<&[u8]>) -> Output {
+    let temp_home = tempfile::tempdir().expect("failed to create temp home");
+    let home = cwd.unwrap_or(temp_home.path());
+    run_pqc_with_home(cwd, home, args, stdin_data)
+}
+
+pub fn run_pqc_with_home(
+    cwd: Option<&Path>,
+    home: &Path,
+    args: &[&str],
+    stdin_data: Option<&[u8]>,
+) -> Output {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_pqc"));
+    cmd.env("USERPROFILE", home).env("HOME", home);
     if let Some(dir) = cwd {
         cmd.current_dir(dir);
     }

@@ -77,14 +77,21 @@ pqc --version
 
 Only `main.rs` interacts with the terminal. Passwords are always read via hidden terminal prompt (or newline-delimited `stdin` when piped, up to `4096` bytes) and are never accepted as CLI flags or environment variables.
 
-### `pqc keygen --out <name>`
+### `pqc keygen --out <name> [--dir <folder>]`
 
-Generates `<name>.pub` and `<name>.key`, prompts for the password twice, rejects empty or mismatched passwords, refuses to overwrite if either file already exists (there is no `--force` flag), leaves no new key files on error, and prints the SHA-256 fingerprint of `<name>.pub`.
+Generates `<name>.pub` and `<name>.key` (in the current directory, the path prefix in `--out`, or `<folder>` when `--dir` is provided), prompts for the password twice, rejects empty or mismatched passwords, refuses to overwrite if either file already exists (there is no `--force` flag) or if `<name>` already exists in `~/.pqc/keys.json` (even in a different folder), records `{ "<name>": "<directory>" }` in `~/.pqc/keys.json` (no passwords or secret material), leaves no new key files on error, and prints the SHA-256 fingerprint of `<name>.pub`.
 
 | Option | Required | Description |
 |---|---|---|
-| `--out <name>` | Yes | Output key prefix (creates `<name>.pub` and `<name>.key`) |
+| `--out <name>` | Yes | Output key name (or path prefix when `--dir` is omitted) |
+| `--dir <folder>` | No | Existing folder where `<name>.pub` and `<name>.key` are stored |
 | `-h`, `--help` | No | Print help |
+
+### `pqc --getkeys`
+
+Prints the global key index (`~/.pqc/keys.json`) as a JSON dictionary mapping each key name to its folder (`{ "key_name": "directory" }`, or `{}` when empty).
+
+If you want to delete the keys completely, delete `<name>.key` and `<name>.pub` manually from that folder first (only after confirming no `.pqenc` files still depend on `<name>.key`), then remove the entry from `~/.pqc/keys.json`.
 
 ### `pqc encrypt <FILE> --to <pub_key> [--out <path>] [--force]`
 
