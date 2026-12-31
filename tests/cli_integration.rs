@@ -52,10 +52,12 @@ fn assert_no_leftover_files(dir: &Path, expected_names: &[&str]) {
 
 #[test]
 fn cli_help_version_and_clap_usage_exit_codes() {
-    // --help and --version exit 0
+    // --help and --version (with or without --cli) exit 0
     for args in [
         vec!["--help"],
         vec!["--version"],
+        vec!["--cli", "--help"],
+        vec!["--cli", "--version"],
         vec!["keygen", "--help"],
         vec!["encrypt", "--help"],
         vec!["decrypt", "--help"],
@@ -69,9 +71,30 @@ fn cli_help_version_and_clap_usage_exit_codes() {
         );
     }
 
+    // --cli with a subcommand runs the CLI just like invoking the subcommand directly
+    let cli_flag_dir = tempdir().unwrap();
+    let cli_flag_prefix = cli_flag_dir.path().join("flag_test");
+    let out = run_pqc(
+        &[
+            "--cli",
+            "keygen",
+            "--out",
+            cli_flag_prefix.to_str().unwrap(),
+        ],
+        Some(b"flag-pw\nflag-pw\n"),
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "expected exit 0 for --cli keygen, stderr={}",
+        stderr_str(&out)
+    );
+    assert!(cli_flag_dir.path().join("flag_test.pub").exists());
+    assert!(cli_flag_dir.path().join("flag_test.key").exists());
+
     // clap usage errors must exit 1 (NOT clap's default 2)
-    let clap_error_cases: Vec<Vec<&str>> = vec![
-        vec![],
+    let mut clap_error_cases: Vec<Vec<&str>> = vec![
+        vec!["--cli"],
         vec!["--getkeys", "keygen", "--out", "x"],
         vec!["--unknown-flag"],
         vec!["unknown-subcommand"],
@@ -80,6 +103,9 @@ fn cli_help_version_and_clap_usage_exit_codes() {
         vec!["encrypt", "file.txt"],
         vec!["decrypt", "file.txt.pqenc"],
     ];
+    if cfg!(not(feature = "gui")) {
+        clap_error_cases.push(vec![]);
+    }
 
     for args in clap_error_cases {
         let out = run_pqc(&args, None);
@@ -154,7 +180,12 @@ fn cli_key_index_getkeys_dir_flag_and_global_duplicate_rejection() {
     assert!(dir_b.path().join("work.key").is_file());
 
     // --getkeys prints both entries as valid JSON dictionary
-    let list = run_pqc_with_home(Some(dir_a.path()), home.path(), &["--getkeys"], None);
+    let list = run_pqc_with_home(
+        Some(dir_a.path()),
+        home.path(),
+        &["--cli", "--getkeys"],
+        None,
+    );
     assert_eq!(list.status.code(), Some(0));
     let json = stdout_str(&list);
     assert!(json.contains("\"mykey\":"));

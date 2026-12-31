@@ -57,21 +57,34 @@ Get-FileHash example.txt, example.decrypted.txt -Algorithm SHA256
 
 ### Build or Install Locally
 
+By default, `pqc` includes the desktop GUI (`default = ["gui"]`). Running `pqc` with no arguments opens the GUI; passing `--cli` (or a subcommand directly) runs the CLI.
+
 From the repository root:
 
 ```powershell
-# Build the release binary at target\release\pqc.exe
+# Build the release binary (GUI + CLI) at target\release\pqc.exe
 cargo build --release
 
 # Or install pqc onto Cargo's PATH (~/.cargo/bin) using the committed Cargo.lock
 cargo install --path . --locked
+
+# Build a CLI-only binary with zero GUI dependencies
+cargo build --release --no-default-features
 ```
 
-Verify the binary runs:
+### Launching GUI vs CLI
 
 ```powershell
+# Open the desktop GUI
+pqc
+
+# Run the CLI (with or without --cli)
+pqc --cli keygen --out alice
+pqc keygen --out alice
 pqc --version
 ```
+
+The GUI provides four tabs (**Generate keys**, **Encrypt**, **Decrypt**, and **Keys**) with native file pickers, a live SHA-256 fingerprint preview when selecting a `.pub` file, masked password fields (asked twice for key generation and cleared after use), background-thread execution with the form disabled while working, an explicit confirmation dialog before overwriting files, and a **Keys** tab listing all registered keys from `~/.pqc/keys.json`. Existing `.pub` / `.key` files and duplicate key names in the index are never overwritten.
 
 ## Commands, Options, and Exit Codes
 
@@ -89,9 +102,9 @@ Generates `<name>.pub` and `<name>.key` (in the current directory, the path pref
 
 ### `pqc --getkeys`
 
-Prints the global key index (`~/.pqc/keys.json`) as a JSON dictionary mapping each key name to its folder (`{ "key_name": "directory" }`, or `{}` when empty).
+Prints the global key index (`~/.pqc/keys.json`) as a JSON dictionary mapping each key name to its folder (`{ "key_name": "directory" }`, or `{}` when empty). Works with or without `--cli`. In the GUI, the **Keys** tab shows the same list, flags missing files on disk, and lets you remove stale entries from the index (without deleting actual `.pub` / `.key` files).
 
-If you want to delete the keys completely, delete `<name>.key` and `<name>.pub` manually from that folder first (only after confirming no `.pqenc` files still depend on `<name>.key`), then remove the entry from `~/.pqc/keys.json`.
+If you want to delete the keys completely, delete `<name>.key` and `<name>.pub` manually from that folder first (only after confirming no `.pqenc` files still depend on `<name>.key`), then click **Remove entry**.
 
 ### `pqc encrypt <FILE> --to <pub_key> [--out <path>] [--force]`
 
@@ -173,7 +186,12 @@ flowchart TD
 - **File size (and default name) are visible:** `pqc` uses fixed 64 KiB chunks without length-hiding padding, so the `.pqenc` size reveals the approximate/exact plaintext size, and the default `.pqenc` filename keeps the original filename.
 - **Windows does not enforce mode `0600`:** On Unix, `.key` files and decrypted outputs are set to mode `0600`. On Windows, POSIX `0600` permissions do not apply; rely on Windows user accounts and NTFS ACLs.
 - **Hardlink same-file check limit:** The check preventing `--out` from matching the input or key file uses canonical paths (and lowercase path comparison on Windows), so hardlinks pointing to the same file are not detected. With `--force`, atomic rename replaces the output directory entry rather than truncating the linked source file.
-- **Single-file raw bytes only (v1 scope):** No folders, compression, GUI, network features, or signatures.
+- **GUI memory and TCB limits (`default = ["gui"]`):** By default, `pqc` includes a large GUI dependency tree (`eframe`, `egui`, `winit`, `wgpu`, `rfd`); build with `--no-default-features` for a CLI-only binary. Although the GUI masks password fields, uses a fixed-capacity `Zeroizing<String>`, and clears `egui`'s `TextEditState` undo history every frame, the following transient copies in `egui 0.38.1` / the OS cannot be zeroized by `pqc`:
+  - `egui::TextEdit` feeds `state.undoer` (`Undoer<(CCursorRange, String)>`) twice per frame even when `.password(true)` is set, allocating `String` snapshots before per-frame `clear_undoer()` drops them.
+  - Pressing `Ctrl+C` / `Ctrl+X` inside a masked `TextEdit` allocates a temporary `String` before `egui` discards it without writing to the clipboard.
+  - `egui::RawInput` (`Event::Text` / `Event::Paste`), `winit`/OS keyboard and IME buffers, and the OS clipboard (if pasting a password).
+  - `AccessKit` receives `Role::PasswordInput` and masked replacement characters (`mask_if_password`).
+- **Single-file raw bytes only:** No folders, compression, network features, or signatures.
 
 ## Troubleshooting, Tests, Contributing, Security Reports, and License
 
@@ -189,7 +207,9 @@ flowchart TD
 ```powershell
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
+cargo clippy --all-targets --no-default-features -- -D warnings
 cargo test
+cargo test --no-default-features
 ```
 
 ### Contributing

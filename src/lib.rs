@@ -3,6 +3,8 @@
 pub mod error;
 pub mod format;
 pub mod fs;
+#[cfg(feature = "gui")]
+pub mod gui;
 pub mod index;
 pub mod kem;
 pub mod keys;

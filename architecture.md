@@ -3,7 +3,9 @@
 ## 1. Goal
 Build a command-line tool that encrypts and decrypts one file of any type, with a public key and a private key. Read all files as raw bytes.
 
-**Out of scope for v1:** GUI, network functions, cloud storage, signatures, folders, compression.
+**Out of scope:** network functions, cloud storage, signatures, folders, compression.
+
+*(v2 change: single `pqc` binary with `default = ["gui"]` using `egui`/`eframe` and `rfd`. Running `pqc` with no arguments opens the GUI; `pqc --cli <command>` or `pqc <command>` runs the CLI. Compiling with `--no-default-features` produces a CLI-only build with zero GUI dependencies. File formats and exit codes are unchanged.)*
 
 ## 2. Commands
 ```
@@ -21,21 +23,23 @@ Exit codes: `0` success, `1` input/output or usage error, `2` cryptographic or f
 ## 3. Modules
 ```
 src/
-  main.rs    CLI parse (clap), password prompt, exit codes
-  lib.rs     encrypt, decrypt, keygen, keygen_indexed
-  index.rs   global key index (~/.pqc/keys.json) parse/serialize/lookup/remove
-  kem.rs     X25519 + ML-KEM-768, HKDF
-  stream.rs  chunk encryption and decryption
-  format.rs  header and key file parse/serialize
-  keys.rs    key generation, private key protection
-  fs.rs      temporary file, atomic rename
-  error.rs   error enum (thiserror)
-tests/       integration tests
+  main.rs       CLI parse (clap), password prompt, exit codes, GUI launch when no args
+  gui_app.rs    feature-gated `eframe`/`egui`/`rfd` UI (compiled only with `main.rs`)
+  gui.rs        feature-gated GUI validation, fingerprint, and task runner
+  lib.rs        encrypt, decrypt, keygen, keygen_indexed
+  index.rs      global key index (~/.pqc/keys.json) parse/serialize/lookup/remove
+  kem.rs        X25519 + ML-KEM-768, HKDF
+  stream.rs     chunk encryption and decryption
+  format.rs     header and key file parse/serialize
+  keys.rs       key generation, private key protection
+  fs.rs         temporary file, atomic rename
+  error.rs      error enum (thiserror)
+tests/          integration tests (including `gui_interop.rs` for `--features gui`)
 ```
-Only `main.rs` talks to the terminal. `stream.rs` works on `Read` and `Write` traits.
+Only `main.rs` and `gui_app.rs` interact with the user. `lib.rs` and `gui.rs` have no UI-toolkit types and delegate all crypto, format, and file operations to core modules. `stream.rs` works on `Read` and `Write` traits.
 
 ## 4. Dependencies
-`ml-kem` (features `zeroize`, `getrandom`), `x25519-dalek` (feature `static_secrets`), `aes-gcm`, `argon2`, `hkdf`, `sha2`, `getrandom`, `zeroize`, `rpassword`, `clap` (feature `derive`), `tempfile`, `thiserror`.
+`ml-kem` (features `zeroize`, `getrandom`), `x25519-dalek` (feature `static_secrets`), `aes-gcm` (features `aes`, `zeroize`, `default-features = false`), `argon2` (features `alloc`, `zeroize`, `default-features = false`), `hkdf`, `sha2`, `getrandom`, `zeroize` (feature `derive`), `rpassword`, `clap` (feature `derive`), `tempfile`, `thiserror`, plus optional `gui`-only dependencies `eframe` (re-exporting `egui`) and `rfd`.
 
 - Add them with `cargo add`. Commit `Cargo.lock`.
 - Read the documentation of the installed version before you call an API. Do not write API calls from memory.
@@ -130,11 +134,12 @@ Complete and test each step before the next one.
 - Unsafe Argon2 values are rejected.
 - An existing output stays unchanged without `--force`.
 - Parsers do not panic on random input.
+- CLI and GUI outputs interoperate (with `--features gui`).
 
 ## 12. Definition of done
-- `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test` pass.
-- `cargo audit` shows no known vulnerabilities.
-- The README gives the commands and these limits: no audit, no proof of sender, file size is visible.
+- `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo clippy --all-targets --no-default-features -- -D warnings`, `cargo test`, and `cargo test --no-default-features` pass.
+- `cargo audit` shows no known vulnerabilities (including `gui` dependencies).
+- The README gives the commands (CLI and GUI) and these limits: no audit, no proof of sender, file size is visible, Windows mode `0600` limit, hardlink check limit, and non-zeroizable GUI input/undo copies.
 - Report to the user all items that you did not complete or could not verify.
 
 **If this document is unclear or incorrect, stop and ask. Do not guess on security.**

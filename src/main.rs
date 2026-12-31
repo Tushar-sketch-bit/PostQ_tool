@@ -1,5 +1,8 @@
 #![forbid(unsafe_code)]
 
+#[cfg(feature = "gui")]
+mod gui_app;
+
 use std::io::{self, BufRead, IsTerminal};
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -16,6 +19,10 @@ use pqc::error::PqcError;
     about = "Post-quantum hybrid file encryption tool (X25519 + ML-KEM-768 + AES-256-GCM)"
 )]
 struct Cli {
+    /// Run in command-line mode (also used automatically when a subcommand is given)
+    #[arg(long)]
+    cli: bool,
+
     /// Print the global key index dictionary (`~/.pqc/keys.json`) as JSON
     #[arg(long)]
     getkeys: bool,
@@ -212,8 +219,25 @@ fn main() -> ExitCode {
     }
 
     let Some(command) = cli.command else {
-        eprintln!("Missing command. Run `pqc --help` for usage.");
-        return ExitCode::from(1);
+        if cli.cli {
+            eprintln!("Missing command in --cli mode. Run `pqc --help` for usage.");
+            return ExitCode::from(1);
+        }
+        #[cfg(feature = "gui")]
+        {
+            return match gui_app::run() {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(err) => {
+                    eprintln!("GUI error: {err}");
+                    ExitCode::from(1)
+                }
+            };
+        }
+        #[cfg(not(feature = "gui"))]
+        {
+            eprintln!("Missing command (built without GUI support). Run `pqc --help` for usage.");
+            return ExitCode::from(1);
+        }
     };
 
     match run(command) {
