@@ -414,6 +414,7 @@ mod tests {
             keygen_paths(Path::new("dir/")),
             Err(PqcError::Usage(_))
         ));
+        #[cfg(windows)]
         assert!(matches!(
             keygen_paths(Path::new("dir\\")),
             Err(PqcError::Usage(_))

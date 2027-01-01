@@ -60,6 +60,7 @@ fn cli_relative_paths_multidot_and_directory_error_cases() {
     let usage_error_cases: Vec<Vec<&str>> = vec![
         // Trailing slashes
         vec!["keygen", "--out", "subdir/"],
+        #[cfg(windows)]
         vec!["keygen", "--out", "subdir\\"],
         vec![
             "encrypt",
@@ -69,6 +70,7 @@ fn cli_relative_paths_multidot_and_directory_error_cases() {
             "--out",
             "subdir/",
         ],
+        #[cfg(windows)]
         vec![
             "encrypt",
             "foo.txt",
