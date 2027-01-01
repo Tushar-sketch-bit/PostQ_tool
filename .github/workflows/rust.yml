@@ -11,12 +11,26 @@ env:
 
 jobs:
   build:
-
     runs-on: ubuntu-latest
 
     steps:
     - uses: actions/checkout@v4
-    - name: Build
-      run: cargo build --verbose
-    - name: Run tests
-      run: cargo test --verbose
+    - name: Install Linux GUI build dependencies
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends \
+          pkg-config libfontconfig1-dev libwayland-dev libxkbcommon-dev \
+          libx11-dev libxcursor-dev libxi-dev libxrandr-dev \
+          libxcb-shape0-dev libxcb-xfixes0-dev libgl1-mesa-dev
+    - name: Install Rust toolchain
+      run: rustup show active-toolchain || rustup toolchain install 1.101.0 --component rustfmt,clippy
+    - name: Format check
+      run: cargo fmt --check
+    - name: Clippy (GUI + CLI)
+      run: cargo clippy --all-targets -- -D warnings
+    - name: Clippy (CLI-only)
+      run: cargo clippy --all-targets --no-default-features -- -D warnings
+    - name: Run tests (GUI + CLI)
+      run: cargo test --locked
+    - name: Run tests (CLI-only)
+      run: cargo test --locked --no-default-features
